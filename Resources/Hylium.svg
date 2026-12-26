@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="200" viewBox="0 0 240 200">
+  <title>Hylium — Nocturne</title>
+  <defs>
+    <linearGradient id="ebon" x1="0" y1="0" x2="0.35" y2="1">
+      <stop stop-color="#887888"/>
+      <stop offset=".43" stop-color="#413847"/>
+      <stop offset=".8" stop-color="#211c29"/>
+      <stop offset="1" stop-color="#60243b"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#fff5f2"/>
+      <stop offset=".48" stop-color="#b6a5b4"/>
+      <stop offset="1" stop-color="#70566a"/>
+    </linearGradient>
+    <linearGradient id="ivory" x1="0" y1="0" x2="0.08" y2="1">
+      <stop stop-color="#fffdf6"/>
+      <stop offset=".24" stop-color="#f3e7e6"/>
+      <stop offset=".36" stop-color="#d2c4cc"/>
+      <stop offset=".47" stop-color="#fffdf6"/>
+      <stop offset=".64" stop-color="#e9dae0"/>
+      <stop offset="1" stop-color="#fffbef"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#908297"/>
+      <stop offset=".25" stop-color="#c3b4bf"/>
+      <stop offset=".51" stop-color="#675b70"/>
+      <stop offset=".73" stop-color="#a694a4"/>
+      <stop offset="1" stop-color="#ff96a4"/>
+    </linearGradient>
+    <radialGradient id="ruby" cx=".33" cy=".28" r=".78">
+      <stop stop-color="#ff8499"/>
+      <stop offset=".34" stop-color="#ff214b"/>
+      <stop offset=".76" stop-color="#ba002b"/>
+      <stop offset=".91" stop-color="#79051e"/>
+      <stop offset="1" stop-color="#ff4160"/>
+    </radialGradient>
+    <g id="wing">
+      <path fill="url(#ebon)" d="M2 18L61 51V143Q52 110 43 135Q40 95 14 119Q29 78 2 18Z"/>
+      <path fill="#171421" d="M2 18L61 62L26 49Q34 79 14 119Q29 78 2 18Z"/>
+      <path fill="#15131e" d="M61 65Q43 97 43 135Q40 95 14 119Q37 96 61 65Z"/>
+      <path fill="url(#edge)" d="M2 18L61 51V63L21 37Q36 84 14 119Q29 78 2 18Z"/>
+      <path fill="#99869a" d="M61 62Q40 104 43 135Q39 98 14 119Q30 96 41 112Q43 91 61 62Z"/>
+      <path fill="#ce627d" d="M43 135Q51 103 61 132V143Q52 110 43 135Z"/>
+    </g>
+    <g id="bevel">
+      <path fill="url(#steel)" d="M54 7L76 40V117L94 189L68 121V41Z"/>
+      <path fill="#fffdf4" d="M54 7L98 31L91 36L76 40Z"/>
+      <path fill="url(#edge)" d="M98 31V77L91 83V36Z"/>
+      <path fill="#fffdf8" d="M91 96L98 103L94 189Z"/>
+      <path fill="#fffaf4" d="M76 40L78 116L94 189L75 117Z"/>
+    </g>
+  </defs>
+  <use href="#wing"/>
+  <use href="#wing" transform="translate(240 0) scale(-1 1)"/>
+  <path fill="url(#ivory)" d="M54 7L98 31V77H142V31L186 7L172 41V121L146 189L142 103H98L94 189L68 121V41Z"/>
+  <use href="#bevel"/>
+  <use href="#bevel" transform="translate(240 0) scale(-1 1)"/>
+  <path fill="#fffef6" d="M98 77H142L149 83H91Z"/>
+  <path fill="#8b7a8b" d="M91 96H149L142 103H98Z"/>
+  <path fill="url(#ruby)" stroke="#ff546b" stroke-width="1.5" d="M120 117C116 131 103 141 103 154C103 177 137 177 137 154C137 141 124 131 120 117Z"/>
+  <path fill="#ff3056" d="M107 158Q125 176 135 149Q137 163 125 167Q113 171 107 158Z"/>
+  <path fill="#ffe7e7" d="M117 134Q106 145 108 153Q113 153 117 134Z"/>
+</svg>

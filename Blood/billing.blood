@@ -1,0 +1,114 @@
+namespace dashboard
+
+// Plan usage and daily activity are account / machine aggregates, never project estimates.
+priv fn quota(s: State, x: i64, y: i64, width: i64, index: u64, a: [i64]) needs { Canvas } {
+    let i = index * 3
+    let ready = a.len() >= 12
+    let reset: i64 = if ready { a[i + 2] } else { 0 }
+    let n: i64 = if ready { reading(a[i], a[i + 1], reset, s.now) } else { -1 }
+    let accent = if n >= 9000 { 9 } else if n >= 7500 { 8 } else if index < 2 { 13 } else { 10 }
+    let name = if index % 2 == 0 { "5 hours" } else { "Weekly" }
+    label(x, y, 70, 112, 4, name)
+    Canvas.icon(x + 52, y + 3, 9, 5, "chevron.right")
+    Canvas.hit(x - 8, y - 8, width + 16, 44, 46, index.to_i64())
+    if n < 0 {
+        let status = if a.len() >= 34 { a[32 + index / 2] } else { 0 }
+        let reason = if n == -2 { "Stale reading" } else if status == 3 { "Not reported" } else if status == 1 { "Checking…" } else if status == 2 { "Check connection or sign-in" } else { "Unavailable" }
+        label(x + 82, y, width - 82, 412, if n == -2 { 8 } else { 5 }, reason)
+    } else {
+        if reset > 0 {
+            label(x + 65, y + 1, 40, 11, 5, "Resets")
+            Canvas.field(x + 105, y + 1, width - 185, 211, 5, reset, 9)
+        }
+        label(x + width - 83, y, 83, 712, accent, "${percent(n)} used")
+    }
+    Canvas.box(x, y + 23, width, 5, 2, 3)
+    if n > 0 {
+        let fill = width * n * ease(s.progress, index.to_i64() * 85) / 10000000
+        Canvas.box(x, y + 23, std.num.max(2, fill), 5, 2, accent)
+    }
+}
+
+priv fn billing(s: State, rows: [Record], meters: [Meter], a: [i64]) needs { Canvas } {
+    let w = s.width - 260
+    let right = 234 + w
+    let extra = std.num.min(170, s.height - 650)
+    let daily = 183 + extra / 2
+    let ready = a.len() >= 31
+    let valid = ready && a[30] > 0 && a[30] >= s.now - 3600
+    label(757, 32, w - 650, 12, 5, "All local usage")
+    Canvas.icon(850, 34, 12, 5, "info.circle")
+    Canvas.hit(752, 24, 122, 32, 44, 4)
+    Canvas.box(234, 76, w, daily, 11, 2)
+    label(253, 92, 300, 115, 13, "Codex  ·  Today")
+    Canvas.icon(371, 95, 12, 5, "info.circle")
+    Canvas.hit(234, 76, w, 40, 44, 3)
+    if valid {
+        label(right - 237, 94, 95, 411, 5, "Local scan")
+        Canvas.field(right - 134, 94, 116, 611, 5, a[30], 9)
+    }
+    let chart = 234 + w * 45 / 100
+    let daily_total: i64 = if valid { a[25] } else { -1 }
+    label(253, 119, 148, 326, 4, compact(daily_total))
+    label(253, 153, 140, 12, 5, "Tokens today")
+    Canvas.icon(337, 156, 9, 5, "chevron.right")
+    Canvas.hit(242, 116, 157, 61, 44, 0)
+    label(407, 119, chart - 410, 326, 7, if valid { usd(a[29]) } else { "—" })
+    label(407, 153, chart - 410, 12, 5, "Standard API estimate")
+    Canvas.icon(541, 156, 9, 5, "chevron.right")
+    Canvas.hit(399, 116, chart - 399, 61, 44, 1)
+    Canvas.hit(242, 177, chart - 242, daily - 109, 44, 2)
+    Canvas.hit(chart, 116, right - chart - 10, daily - 47, 43, -1)
+    if valid {
+        label(253, 185, chart - 259, 212, 4, "In  ${compact(a[26])}    ·    Cached  ${compact(a[27])}    ·    Out  ${compact(a[28])}")
+        bars(s.progress, chart, 125, right - chart - 17, daily - 100, a[12..26], 43, false)
+        label(chart, 36 + daily, right - chart - 90, 11, 5, "Daily tokens  ·  14 days  ·  Click a bar for details")
+        label(right - 107, 36 + daily, 87, 411, 13, "Today")
+    } else {
+        label(chart, 150, right - chart - 18, 13, 5, if ready { "No recent local daily breakdown" } else if s.paused == 1 { "Paused  ·  Refresh to load counters" } else { "Reading local counters…" })
+    }
+    if a.len() >= 32 && a[31] == 1 {
+        label(253, daily + 36, chart - 260, 111, 8, "Partial history  ·  Some events could not be counted")
+    } else {
+        label(253, daily + 36, chart - 260, 11, 5, "Cached input is counted once. Estimates aren’t bills.")
+    }
+
+    let y = 90 + daily
+    let m = measure(State {}, rows, meters)
+    Canvas.box(234, y, w, 135, 11, 2)
+    label(253, y + 14, 270, 115, 6, "Hermes  ·  All sessions")
+    Canvas.icon(423, y + 17, 12, 5, "info.circle")
+    Canvas.hit(234, y, w, 39, 45, 4)
+    label(500, y + 16, right - 520, 412, 5, "${m.included} included in plan  ·  ${m.count} sessions")
+    for i in 0..4 {
+        let x = 253 + (w - 32) * i.to_i64() / 4
+        let width = (w - 32) / 4 - 12
+        let value = match i { 0 => usd(m.estimate), 1 => usd(m.actual), 2 => compact(m.read), _ => compact(m.write) }
+        let title = match i { 0 => "API estimates", 1 => "Recorded cost", 2 => "Cache read", _ => "Cache write" }
+        label(x, y + 44, width - 18, 321, if i == 0 { 6 } else { 4 }, value)
+        label(x, y + 73, width, 12, 5, title)
+        insight_hit(x - 9, y + 39, width + 12, 57, 45, i.to_i64())
+    }
+    label(253, y + 105, w - 38, 11, 5, "${m.estimated} non-included estimates  ·  ${m.billed} recorded costs  ·  ${compact(m.reasoning)} reasoning tokens  ·  Not added to session totals")
+    insight_hit(245, y + 96, w - 22, 34, 45, 5)
+    let top = y + 155
+    label(234, top, 280, 116, 4, "Subscription limits")
+    Canvas.icon(386, top + 3, 13, 5, "info.circle")
+    Canvas.hit(234, top - 6, w, 32, 47, 2)
+    label(502, top + 3, right - 502, 412, 5, "Direct from Codex and Claude Code  ·  Account usage")
+    let width = (w - 14) / 2
+    let height = s.height - top - 76
+    for i in 0..2 {
+        let x = 234 + i.to_i64() * (width + 14)
+        Canvas.box(x, top + 32, width, height, 11, 2)
+        label(x + 18, top + 46, 125, 114, if i == 0 { 13 } else { 10 }, if i == 0 { "Codex" } else { "Claude" })
+        Canvas.icon(x + 75, top + 49, 12, 5, "info.circle")
+        Canvas.hit(x, top + 32, width, height / 3 - 3, 47, i.to_i64())
+        let at: i64 = if ready { std.num.max(a[i * 6 + 1], a[i * 6 + 4]) } else { 0 }
+        if at > 0 && at <= s.now { label(x + 118, top + 48, width - 137, 411, 5, "Updated ${span(at, s.now)} ago") }
+        quota(s, x + 18, top + 37 + height / 3, width - 36, i * 2, a)
+        quota(s, x + 18, top + 37 + height * 2 / 3, width - 36, i * 2 + 1, a)
+    }
+    label(234, s.height - 31, w, 11, 5, "— means unavailable. Local rates exclude tier adjustments and discounts. Do not add estimates across providers.")
+    Canvas.hit(234, s.height - 39, w, 32, 44, 4)
+}

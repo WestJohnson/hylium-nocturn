@@ -1,0 +1,82 @@
+namespace dashboard
+
+// Event IDs are also hit targets in the view. Return 1 for clearing search,
+// 2 for a forced refresh, 3 for synchronizing the pause timer, 4 for no work.
+@export("dashboard_act")
+pub fn act(mut s: State, event: i64, value: i64) -> i64 {
+    if event == 14 && s.tab == 3 {
+        s.previous_billing = s.billing
+        s.billing = if value == 1 || value == 2 { value } else { 0 }
+        s.scroll = 0
+        return 0
+    }
+    if event == 10 {
+        s.selected = value
+        return 0
+    }
+    if event == 11 {
+        s.masked = 1 - s.masked
+        s.project = 0
+        s.bot = 0
+        s.scroll = 0
+        return 1
+    }
+    if event == 12 {
+        s.paused = 1 - s.paused
+        return 3
+    }
+    if event == 13 { return 2 }
+    if event < 1 || event > 9 { return 4 }
+    s.selected = -1
+    s.scroll = 0
+    if event == 1 || event == 2 || event == 3 {
+        s.tab = if event == 1 { value } else { 0 }
+        s.source = if event == 2 { value } else if event == 3 { 1 } else { 0 }
+        s.bot = if event == 3 { value } else { 0 }
+        s.project = 0
+        s.status = 0
+        s.recent = 0
+        return 1
+    }
+    if event == 4 {
+        s.status = if s.status == 1 { 0 } else { 1 }
+        if s.tab > 1 { s.tab = 0 }
+        s.recent = 0
+    }
+    if event == 5 {
+        s.tab = value
+        s.recent = 0
+        s.status = 0
+        return 1
+    }
+    if event == 6 { s.recent = 1 - s.recent }
+    if event == 7 { s.status = value }
+    if event == 8 {
+        s.project = if s.masked == 0 { value } else { 0 }
+    }
+    if event == 9 {
+        s.source = value
+        s.bot = 0
+    }
+    0
+}
+
+// No timer at all when minimized, hidden, occluded or explicitly paused.
+@export("dashboard_interval")
+pub fn interval(s: State, visible: i64, low_power: i64) -> i64 {
+    if s.paused != 0 || visible == 0 { return 0 }
+    if low_power != 0 { return 15 }
+    5
+}
+
+@export("dashboard_delta")
+pub fn delta(rows: [Record], previous: [i64]) -> i64 {
+    if rows.len() != previous.len() { return -1 }
+    let sum: i64 = -1
+    for i in 0..rows.len() {
+        let old = previous[i]
+        let new = rows[i].tokens
+        if old >= 0 && new >= old { sum = add(sum, new - old) }
+    }
+    sum
+}

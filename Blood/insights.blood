@@ -1,0 +1,26 @@
+namespace dashboard
+
+// Detail targets are read-only. Native presentation takes its anchor from
+// the same clipped rectangle as the cursor and click, not a second layout.
+priv fn insight_hit(x: i64, y: i64, width: i64, height: i64, event: i64, value: i64) needs { Canvas } {
+    Canvas.hit(x, y, width, height, event, value)
+    Canvas.icon(x + width - 19, y + (height - 10) / 2, 10, 5, "chevron.right")
+}
+
+// 40 scoped totals, 41 session start dates, 42 refresh intervals,
+// 43 Codex daily usage, 44 Codex today, 45 Hermes meters, 46–47 limits.
+// 48 describes column groups, 49–51 the title, status and session family.
+// 52–67 follow the inspector field order. Carry Blood's own classification
+// even for a parent session outside the filtered table.
+priv fn column_insights(y: i64, project: i64, status: i64) needs { Canvas } {
+    Canvas.hit(234, y, project - 244, 34, 48, 0)
+    Canvas.hit(project - 10, y, status - project + 2, 34, 48, 1)
+    Canvas.hit(status - 8, y, 102, 34, 48, 2)
+    Canvas.hit(status + 94, y, 93, 34, 48, 3)
+    Canvas.hit(status + 187, y, 127, 34, 48, 4)
+    Canvas.icon(339, y + 11, 11, 5, "info.circle")
+    Canvas.icon(project + 103, y + 11, 11, 5, "info.circle")
+    Canvas.icon(status + 45, y + 11, 11, 5, "info.circle")
+    Canvas.icon(status + 132, y + 11, 11, 5, "info.circle")
+    Canvas.icon(status + 209, y + 11, 11, 5, "info.circle")
+}

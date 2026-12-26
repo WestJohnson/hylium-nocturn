@@ -1,0 +1,96 @@
+namespace dashboard
+
+// See native/Providers.h: the key has its own scope, never add it to Hermes.
+priv fn consumed(cap: i64, left: i64) -> i64 {
+    if cap <= 0 || left < 0 || left > cap { return -1 }
+    if left == 0 { return 10000 }
+    if cap <= std.i64.MAX / 10000 { return (cap - left) * 10000 / cap }
+    (cap - left) / (cap / 10000 + 1)
+}
+
+test "Key limits distinguish absent, exhausted and untouched budgets" {
+    assert(consumed(100, -1) == -1 && consumed(0, 0) == -1)
+    assert(consumed(100, 101) == -1 && consumed(100, 0) == 10000)
+    assert(consumed(100, 100) == 0 && consumed(500, 125) == 7500)
+    assert(consumed(std.i64.MAX, 0) == 10000)
+}
+
+priv fn provider_view(s: State, a: [i64]) needs { Canvas } {
+    let w = s.width - 260
+    let right = 234 + w
+    label(757, 32, w - 650, 12, 5, "All profiles")
+    Canvas.hit(752, 24, 94, 32, 69, -1)
+    if a.len() < 12 {
+        label(254, 110, 300, 114, 5, "Reading provider usage…")
+        return
+    }
+    let connected = a[0] > 0
+    let stale = connected && a[0] < s.now - 3600
+    Canvas.box(234, 76, w, 151, 11, 2)
+    Canvas.icon(253, 95, 17, 13, "arrow.triangle.branch")
+    label(277, 92, 175, 116, 4, "OpenRouter")
+    label(384, 95, 182, 112, 13, "API key  /  USD")
+    let state = if a[11] != 0 { "Invalid snapshot" } else if !connected { "Set up tracking" } else if stale { "Stale snapshot" } else { "Last sync" }
+    label(right - 316, 95, if connected { 145 } else { 274 }, 512, if stale || a[11] != 0 { 8 } else { 6 }, state)
+    if connected { Canvas.field(right - 162, 95, 123, 611, 5, a[0], 9) }
+    Canvas.icon(right - 30, 98, 10, 6, "chevron.right")
+    Canvas.hit(234, 76, w, 46, 68, 0)
+    if !connected {
+        label(254, 131, w - 42, 118, 4, if a[11] != 0 { "Snapshot unavailable" } else { "No key usage synced" })
+        label(254, 165, w - 42, 13, 5, "Sync to see daily, weekly and monthly spend, the key limit and remaining budget.")
+        label(254, 191, w - 42, 112, 13, "Local tracking below works without a key.")
+        Canvas.hit(234, 122, w, 105, 68, 0)
+    } else {
+        let width = (w - 26) / 5
+        for i in 0..5 {
+            let x = 254 + i.to_i64() * width
+            let name = if i == 0 { "Today" } else if i == 1 { "This week" } else if i == 2 { "This month" } else if i == 3 { "Key limit" } else { "Remaining" }
+            if i != 0 { Canvas.box(x - 12, 130, 1, 49, 0, 3) }
+            label(x, 128, width - 16, 12, 5, name)
+            label(x, 150, width - 16, 320, if stale { 5 } else if i == 4 { 7 } else { 4 }, if stale { "—" } else { usd(a[i + 2]) })
+            Canvas.hit(x - 12, 122, width, 62, 68, i.to_i64() + 2)
+        }
+        let used = consumed(a[5], a[6])
+        Canvas.hit(234, 184, w, 43, 68, 1)
+        if used >= 0 && !stale {
+            let color = if used >= 9000 { 9 } else if used >= 7500 { 8 } else { 13 }
+            Canvas.box(254, 200, w - 160, 5, 2, 3)
+            if used > 0 { Canvas.box(254, 200, std.num.max(2, (w - 160) * used * ease(s.progress, 0) / 10000000), 5, 2, color) }
+            label(right - 138, 194, 113, 712, color, "${percent(used)} used")
+        } else {
+            label(254, 194, w - 42, 12, 5, if stale { "Sync again for current figures. Click for the last reported amounts." } else { "No usable key limit reported. Click for details." })
+        }
+    }
+    label(236, 250, 290, 116, 4, "Provider activity")
+    Canvas.icon(382, 254, 12, 5, "info.circle")
+    label(right - 360, 253, 358, 412, if a[9] > 0 || a[8] == 0 { 8 } else { 5 }, if a[8] == 0 { "No local stores available" } else if a[9] > 0 { "Partial data  ·  ${a[9]} warnings" } else { "Hermes  /  All local history" })
+    Canvas.hit(234, 236, w, 43, 69, -1)
+    let stride = (w - 225) / 4
+    label(253, 291, 170, 111, 5, "PROVIDER")
+    for i in 0..4 {
+        label(422 + i.to_i64() * stride, 291, stride - 10, 511, 5, if i == 0 { "API CALLS" } else if i == 1 { "TOKENS" } else if i == 2 { "EST. USD" } else { "ACTUAL USD" })
+    }
+    Canvas.hit(234, 279, w, 36, 69, -1)
+    Canvas.box(234, 314, w, 1, 0, 3)
+    Canvas.clip(234, 315, w, s.height - 331)
+    for i in 0..((a.len() - 12) / 14) {
+        let k = 12 + i * 14
+        let y = 315 + i.to_i64() * 40 - s.scroll
+        if y + 40 > 315 && y < s.height - 16 {
+            let tint = if a[k] == 0 { 13 } else if i % 3 == 1 { 6 } else if i % 3 == 2 { 7 } else { 10 }
+            Canvas.box(248, y + 16, 7, 7, 3, tint)
+            Canvas.field(265, y + 11, 151, 113, if a[k] == 0 { 13 } else { 4 }, a[k], 85)
+            if a[k + 1] == 0 { label(422, y + 12, stride * 4 - 10, 412, 5, "No local attribution") }
+            else {
+                for j in 0..4 {
+                    let text = if j == 0 { compact(a[k + 5]) } else if j == 1 { compact(a[k + 2]) } else if j == 2 { usd(a[k + 6]) } else { usd(a[k + 7]) }
+                    label(422 + j.to_i64() * stride, y + 11, stride - 10, 613, if j == 1 { tint } else { 4 }, text)
+                }
+            }
+            Canvas.icon(right - 20, y + 15, 10, 5, "chevron.right")
+            Canvas.box(234, y + 39, w, 1, 0, 3)
+            Canvas.hit(234, y, w, 40, 69, a[k])
+        }
+    }
+    Canvas.end()
+}

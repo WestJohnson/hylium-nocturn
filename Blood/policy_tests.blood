@@ -1,0 +1,277 @@
+namespace dashboard
+
+test "policy: a zero reading is distinct from no reading" {
+    let s = State { now: 200000 }
+    let e = Vec.filled(3, Entry {})
+    let t: Vec<i64> = Vec.filled(32, 7)
+    let none: Vec<Record> = []
+    assert query(s, none, mut e, mut t) == 0
+    assert t[0] == 0 && t[7] == 0 && t[12] == 0
+    assert t[6] == -1 && t[9] == -1 && t[11] == -1 && t[13] == -1 && t[26] == -1
+
+    let rows: Vec<Record> = [Record { source: 1, day: 3 }, Record { source: 2, day: 3 }]
+    assert query(s, rows, mut e, mut t) == 2
+    assert t[12] == 2 && t[7] == 0 && t[8] == 1 && t[10] == 1
+    assert t[6] == -1 && t[9] == -1 && t[11] == -1 && t[16] == -1
+
+    rows.push(Record { source: 2, tokens: 0, day: 3 })
+    assert query(s, rows, mut e, mut t) == 3
+    assert t[6] == 0 && t[7] == 1 && t[9] == -1 && t[11] == 0
+    assert t[16] == 0 && t[15] == -1 && t[17] == -1
+}
+
+test "policy: undated tokens count in totals but not in any day" {
+    let rows: Vec<Record> = [
+        Record { source: 2, tokens: 3, day: -1 },
+        Record { source: 2, tokens: 5, day: 14 },
+        Record { source: 2, tokens: 7, day: 13 },
+    ]
+    let e = Vec.filled(3, Entry {})
+    let t: Vec<i64> = Vec.filled(32, 0)
+    assert query(State {}, rows, mut e, mut t) == 3
+    assert t[6] == 15 && t[7] == 3 && t[26] == 7
+    for i in 13..26 { assert t[i] == -1 }
+    assert t[27] == 0
+}
+
+test "policy: overflowing totals become unavailable and stay so" {
+    let rows: Vec<Record> = [
+        Record { source: 1, tokens: std.i64.MAX, day: 0 },
+        Record { source: 2, tokens: 0, day: 0 },
+    ]
+    let e = Vec.filled(4, Entry {})
+    let t: Vec<i64> = Vec.filled(32, 0)
+    assert query(State {}, rows, mut e, mut t) == 2
+    assert t[6] == std.i64.MAX && t[13] == std.i64.MAX
+
+    rows.push(Record { source: 2, tokens: 1, day: 1 })
+    rows.push(Record { source: 1, tokens: 5, day: 0 })
+    assert query(State {}, rows, mut e, mut t) == 4
+    assert t[6] == -2 && t[9] == -2 && t[13] == -2 && t[7] == 4
+    assert t[11] == 1 && t[14] == 1
+    assert compact(t[6]) == "—"
+}
+
+test "policy: compact counts truncate at unit boundaries" {
+    assert compact(999) == "999" && compact(1000) == "1K" && compact(1500) == "1.5K"
+    assert compact(999999) == "999K" && compact(1000000) == "1M"
+    assert compact(999999999) == "999M" && compact(1000000000) == "1B"
+    assert compact(1000000000000) == "1T" && compact(std.i64.MAX) == "9223372T"
+}
+
+test "policy: deltas report no change, overflow and mismatched snapshots" {
+    let rows: Vec<Record> = [Record { tokens: std.i64.MAX }, Record { tokens: 1 }]
+    let old: Vec<i64> = [std.i64.MAX, 1]
+    assert delta(rows, old) == 0
+    old[0] = 0
+    old[1] = 0
+    assert delta(rows, old) == -2
+    old.push(0)
+    assert delta(rows, old) == -1
+    let none: Vec<Record> = []
+    let empty: Vec<i64> = []
+    assert delta(none, empty) == -1
+}
+
+test "policy: large lists order by rank, recency, then input index" {
+    let n: u64 = 1000
+    let rows: Vec<Record> = []
+    for i in 0..n {
+        let k = i.to_i64()
+        rows.push(Record { source: 2, evidence: if k % 3 == 0 { 14 } else { 12 }, updated: k * 37 % 5 * 50000 })
+    }
+    let s = State { now: 200000 }
+    let e = Vec.filled(n, Entry {})
+    let t: Vec<i64> = Vec.filled(32, 0)
+    let tab: i64 = 0
+    while tab < 2 {
+        s.tab = tab
+        assert query(s, rows, mut e, mut t) == 1000
+        let seen: Vec<bool> = Vec.filled(n, false)
+        for i in 0..n {
+            let at = e[i].index.to_u64()
+            assert !seen[at] && e[i].updated == rows[at].updated
+            seen[at] = true
+            if i > 0 {
+                let a = e[i - 1]
+                let b = e[i]
+                assert a.rank <= b.rank
+                if a.rank == b.rank { assert a.updated >= b.updated }
+                if a.rank == b.rank && a.updated == b.updated { assert a.index < b.index }
+            }
+        }
+        if tab == 0 { assert e[0].rank == 1 && e[0].status == 3 && e[999].rank == 2 }
+        if tab == 1 { assert e[0].rank == 0 && e[999].rank == 0 }
+        tab += 1
+    }
+}
+
+test "policy: status evidence and time windows" {
+    let r = Record { source: 1, evidence: 1, updated: 700 }
+    assert classify(r, 1000) == 1
+    assert classify(r, 1001) == 5
+    r.updated = 1300
+    assert classify(r, 1000) == 1
+    assert classify(r, 999) == 5
+
+    r = Record { source: 1, evidence: 5, expires: 1100 }
+    assert classify(r, 1000) == 1
+    assert classify(r, 1100) == 3
+    r.ended = 950
+    r.turn = 950
+    assert classify(r, 1000) == 3
+    r.turn = 951
+    assert classify(r, 1000) == 1
+    assert classify(Record { source: 1, evidence: 4 }, 1000) == 2
+    assert classify(Record { source: 1, evidence: 6 }, 1000) == 7
+
+    r = Record { source: 2, evidence: 11, updated: 1060 }
+    assert classify(r, 1000) == 1
+    assert classify(r, 999) == 4
+    assert classify(Record { source: 2, evidence: 12 }, 1000) == 6
+    assert classify(Record { source: 2, evidence: 13 }, 1000) == 5
+    assert classify(Record { source: 2, evidence: 13, goal: 1 }, 1000) == 2
+    assert classify(Record { source: 2, evidence: 13, goal: 2 }, 1000) == 6
+    assert classify(Record { source: 2 }, 1000) == 7
+}
+
+test "policy: attention holds only blocked, failed and stale rows" {
+    let rows: Vec<Record> = [
+        Record { source: 2, evidence: 11, updated: 200000 },
+        Record { source: 2, evidence: 13, goal: 1, updated: 199004 },
+        Record { source: 2, evidence: 14, updated: 199003 },
+        Record { source: 2, evidence: 11, updated: 199002 },
+        Record { source: 2, evidence: 13, updated: 199001 },
+        Record { source: 2, evidence: 12, updated: 199000 },
+        Record { source: 2, updated: 198999 },
+    ]
+    let s = State { now: 200000, tab: 2 }
+    let e = Vec.filled(7, Entry {})
+    let t: Vec<i64> = Vec.filled(32, 0)
+    assert query(s, rows, mut e, mut t) == 3
+    assert e[0].index == 1 && e[1].index == 2 && e[2].index == 3
+    assert t[0] == 7 && t[1] == 3
+    assert t[2] == 1 && t[3] == 1 && t[4] == 1 && t[5] == 1
+}
+
+test "policy: recent attention is an inclusive day that excludes the future" {
+    let rows: Vec<Record> = [
+        Record { source: 2, evidence: 14, updated: 113599 },
+        Record { source: 2, evidence: 14, updated: 113600 },
+        Record { source: 2, evidence: 14, updated: 200000 },
+        Record { source: 2, evidence: 14, updated: 200001 },
+    ]
+    let s = State { now: 200000, tab: 2, recent: 1 }
+    let e = Vec.filled(4, Entry {})
+    let t: Vec<i64> = Vec.filled(32, 0)
+    assert query(s, rows, mut e, mut t) == 2
+    assert e[0].index == 2 && e[1].index == 1 && e[1].rank == 1
+    assert t[1] == 4
+    s.recent = 0
+    assert query(s, rows, mut e, mut t) == 4
+    assert e[2].index == 3 && e[2].rank == 2
+    assert e[3].index == 0 && e[3].rank == 2
+}
+
+test "policy: source and bot scopes do not leak into each other" {
+    let rows: Vec<Record> = [
+        Record { source: 1, bot: 1, project: 1, expires: 2000, updated: 900, tokens: 10, day: 0 },
+        Record { source: 1, bot: 2, project: 2, expires: 2000, updated: 800, tokens: 20, day: 0 },
+        Record { source: 2, project: 1, evidence: 11, updated: 950, tokens: 40, day: 0 },
+        Record { source: 1, bot: 3, project: 3, expires: 2000, updated: 700, tokens: 80, day: 0 },
+    ]
+    let s = State { now: 1000, bots: 2 }
+    let e = Vec.filled(4, Entry {})
+    let t: Vec<i64> = Vec.filled(38, 0)
+    // Bot 3 and project 3 have no slot; they must not spill into a neighbour's.
+    assert query(s, rows, mut e, mut t) == 4
+    assert t[6] == 150 && t[32] == 1 && t[33] == 1
+    assert t[34] == 2 && t[35] == 2 && t[36] == 1 && t[37] == 1
+
+    s.source = 2
+    assert query(s, rows, mut e, mut t) == 1 && e[0].index == 2
+    assert t[0] == 4 && t[2] == 1 && t[12] == 1 && t[6] == 40 && t[13] == 40
+    assert t[8] == 0 && t[9] == -1 && t[10] == 1 && t[11] == 40
+    assert t[34] == 1 && t[35] == 1 && t[36] == 0 && t[37] == 0
+    assert t[32] == 1 && t[33] == 1
+
+    s.source = 1
+    s.bot = 1
+    assert query(s, rows, mut e, mut t) == 1 && e[0].index == 0
+    assert t[6] == 10 && t[9] == 10 && t[10] == 0 && t[11] == -1
+    assert t[32] == 1 && t[33] == 1 && t[34] == 1 && t[36] == 0
+
+    s.source = 2
+    assert query(s, rows, mut e, mut t) == 0
+    assert t[12] == 0 && t[6] == -1 && t[13] == -1
+}
+
+test "policy: search and status filter rows without changing totals" {
+    let rows: Vec<Record> = [
+        Record { source: 2, evidence: 12, tokens: 4 },
+        Record { source: 2, evidence: 14, tokens: 6, searched: 0 },
+    ]
+    let s = State { now: 1000 }
+    let e = Vec.filled(2, Entry {})
+    let t: Vec<i64> = Vec.filled(32, 0)
+    assert query(s, rows, mut e, mut t) == 1 && e[0].index == 0
+    assert t[6] == 10 && t[12] == 2 && t[1] == 1
+    s.status = 3
+    assert query(s, rows, mut e, mut t) == 0
+    assert t[6] == 10 && t[12] == 2 && t[1] == 1
+}
+
+test "policy: undersized buffers are refused untouched" {
+    let rows: Vec<Record> = [Record { source: 2 }, Record { source: 2 }]
+    let s = State { bots: 2 }
+    let e = Vec.filled(1, Entry { index: 42 })
+    let t: Vec<i64> = Vec.filled(34, 42)
+    assert query(s, rows, mut e, mut t) == -1
+    assert e[0].index == 42 && t[0] == 42
+    e.push(Entry { index: 42 })
+    let short: Vec<i64> = Vec.filled(33, 42)
+    assert query(s, rows, mut e, mut short) == -1
+    assert e[0].index == 42 && short[0] == 42
+    assert query(s, rows, mut e, mut t) == 2
+}
+
+test "policy: a masked project selection reveals nothing" {
+    let rows: Vec<Record> = [
+        Record { source: 2, evidence: 14, project: 1, updated: 900, tokens: 3, day: 2 },
+        Record { source: 2, evidence: 12, project: 2, updated: 800, tokens: 5, day: 2 },
+    ]
+    let e = Vec.filled(2, Entry {})
+    let plain: Vec<i64> = Vec.filled(36, 0)
+    let picked: Vec<i64> = Vec.filled(36, 0)
+    assert query(State { now: 1000, masked: 1 }, rows, mut e, mut plain) == 2
+    assert query(State { now: 1000, masked: 1, project: 1 }, rows, mut e, mut picked) == 2
+    for i in 0..36 { assert plain[i] == picked[i] }
+    for i in 32..36 { assert picked[i] == 0 }
+}
+
+test "policy: only the privacy control changes masking" {
+    let s = State { masked: 1 }
+    let event: i64 = 1
+    while event < 15 {
+        if event != 11 {
+            let _ = act(mut s, event, 1)
+            assert s.masked == 1 && s.project == 0
+        }
+        event += 1
+    }
+    s.bot = 2
+    s.project = 3
+    assert act(mut s, 11, 0) == 1
+    assert s.masked == 0 && s.bot == 0 && s.project == 0
+    assert act(mut s, 8, 3) == 0 && s.project == 3
+}
+
+test "policy: switching source drops the bot scope" {
+    let s = State { project: 4 }
+    assert act(mut s, 3, 2) == 1
+    assert s.source == 1 && s.bot == 2 && s.project == 0
+    assert act(mut s, 9, 2) == 0
+    assert s.source == 2 && s.bot == 0
+    assert act(mut s, 3, 1) == 1 && act(mut s, 2, 2) == 1
+    assert s.source == 2 && s.bot == 0
+}

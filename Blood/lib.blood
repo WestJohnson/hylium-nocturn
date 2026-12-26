@@ -1,0 +1,192 @@
+namespace dashboard
+
+// Numeric observation only. Text stays in the read-only native snapshot's string pool.
+@repr(C)
+pub struct Record {
+    source: i64 = 0, bot: i64 = 0, project: i64 = 0, evidence: i64 = 0
+    started: i64 = 0, updated: i64 = 0, ended: i64 = 0, turn: i64 = 0, expires: i64 = 0
+    tokens: i64 = -1, input: i64 = -1, output: i64 = -1, calls: i64 = -1
+    goal: i64 = 0, item: i64 = 0, day: i64 = -1, searched: i64 = 1, parent: i64 = -1, meter: i64 = 0
+}
+
+@repr(C)
+pub struct State {
+    now: i64 = 0, tab: i64 = 0, source: i64 = 0, bot: i64 = 0, project: i64 = 0
+    status: i64 = 0, masked: i64 = 0, recent: i64 = 0, paused: i64 = 0, selected: i64 = -1
+    width: i64 = 1250, height: i64 = 790, scroll: i64 = 0, rail: i64 = 0
+    hermes: i64 = 0, codex: i64 = 0, warnings: i64 = 0, bots: i64 = 0, busy: i64 = 0
+    billing: i64 = 0, previous_billing: i64 = 0, motion: i64 = 0, progress: i64 = 1000
+}
+
+@repr(C) @derive(Copy)
+pub struct Entry { index: i64 = 0, status: i64 = 0, rank: i64 = 0, updated: i64 = 0 }
+
+// 1 working, 2 blocked, 3 failed, 4 stale, 5 idle, 6 finished, 7 unknown.
+priv fn classify(r: Record, now: i64) -> i64 {
+    if r.source == 1 {
+        if r.expires > now && (r.ended == 0 || r.turn > r.ended) { return 1 }
+        if r.evidence == 5 { return 3 }
+        if r.evidence == 4 { return 2 }
+        if r.ended > 0 || r.evidence == 3 || r.evidence == 2 { return 6 }
+        if r.expires > 0 { return 4 }
+        if r.evidence == 1 && r.updated >= now - 300 && r.updated <= now + 300 { return 1 }
+        if r.evidence == 6 { return 7 }
+        return 5
+    }
+    if r.evidence == 14 { return 3 }
+    if r.evidence == 11 {
+        if r.updated > now - 600 && r.updated <= now + 60 { return 1 }
+        if r.goal == 1 { return 2 }
+        return 4
+    }
+    if r.evidence == 12 || r.evidence == 13 {
+        if r.goal == 1 { return 2 }
+        if r.goal == 2 || r.evidence == 12 { return 6 }
+        return 5
+    }
+    7
+}
+
+priv fn transition(r: Record, status: i64, now: i64) -> i64 {
+    if status == 1 && r.source == 1 && r.expires > now { return r.expires }
+    if r.updated < 0 || r.updated > std.i64.MAX - 86401 { return 0 }
+    if status == 1 { return r.updated + (if r.source == 1 { 301 } else { 600 }) }
+    if r.evidence == 1 && r.updated > now + 300 { return r.updated - 300 }
+    if r.evidence == 11 && r.updated > now + 60 { return r.updated - 60 }
+    if status >= 2 && status <= 4 {
+        if r.updated > now { return r.updated }
+        if r.updated + 86401 > now { return r.updated + 86401 }
+    }
+    0
+}
+
+priv fn relevant(s: State, r: Record, status: i64) -> bool {
+    if s.source != 0 && r.source != s.source { return false }
+    if s.bot != 0 && r.bot != s.bot { return false }
+    if s.masked == 0 && s.project != 0 && r.project != s.project { return false }
+    if s.tab == 2 {
+        if status < 2 || status > 4 { return false }
+        if s.recent != 0 && (r.updated < s.now - 86400 || r.updated > s.now) { return false }
+    }
+    // 1 means the label matched; higher bits represent matching state names.
+    (s.status == 0 || s.status == status) && (r.searched == 1 || (r.searched & (1 << status)) != 0)
+}
+
+priv fn before(a: Entry, b: Entry) -> bool {
+    if a.rank != b.rank { return a.rank < b.rank }
+    if a.updated != b.updated { return a.updated > b.updated }
+    a.index < b.index
+}
+
+// In-place heapsort of compact indices; never move or copy title/model strings.
+priv fn sink(mut entries: [Entry], start: u64, n: u64) {
+    let root = start
+    while root * 2 + 1 < n {
+        let child = root * 2 + 1
+        if child + 1 < n && before(entries[child], entries[child + 1]) { child += 1 }
+        if !before(entries[root], entries[child]) { return }
+        let tmp = entries[root]
+        entries[root] = entries[child]
+        entries[child] = tmp
+        root = child
+    }
+}
+
+priv fn sort_rows(mut entries: [Entry], n: u64) {
+    let i = n / 2
+    while i > 0 {
+        i -= 1
+        sink(mut entries, i, n)
+    }
+    let end = n
+    while end > 1 {
+        end -= 1
+        let first = entries[0]
+        entries[0] = entries[end]
+        entries[end] = first
+        sink(mut entries, 0, end)
+    }
+}
+
+priv fn add(a: i64, b: i64) -> i64 {
+    if b < 0 || a == -2 { return a }
+    if a == -1 { return b }
+    if a > std.i64.MAX - b { return -2 }
+    a + b
+}
+
+// Totals: all, attention, scoped working/blocked/error/stale, tokens, known,
+// Hermes count/tokens, Codex count/tokens, scope count, then 14 local start days,
+// then per-bot working counts and per-project counts (working and total).
+@export("dashboard_query")
+pub fn query(s: State, rows: [Record], mut entries: [Entry], mut totals: [i64]) -> i64 {
+    if entries.len() < rows.len() || totals.len() < 32 + s.bots.to_u64() { return -1 }
+    for total in mut totals { total = 0 }
+    totals[6] = -1
+    totals[9] = -1
+    totals[11] = -1
+    for i in 13..27 { totals[i] = -1 }
+    let count: u64 = 0
+    for i in 0..rows.len() {
+        let r = rows[i]
+        let status = classify(r, s.now)
+        totals[0] += 1
+        let attention = status >= 2 && status <= 4
+        // Earliest policy boundary for a cached snapshot. Include future
+        // timestamps entering the validity window and the recent cutoff.
+        let deadline = transition(r, status, s.now)
+        if deadline > 0 && (totals[27] == 0 || deadline < totals[27]) { totals[27] = deadline }
+        if attention { totals[1] += 1 }
+        if status == 1 && r.bot > 0 && r.bot <= s.bots { totals[31 + r.bot.to_u64()] += 1 }
+        let scope = (s.source == 0 || r.source == s.source) && (s.bot == 0 || r.bot == s.bot)
+        if scope && s.masked == 0 && r.project > 0 {
+            let p = 32 + s.bots.to_u64() + (r.project.to_u64() - 1) * 2
+            if p + 1 < totals.len() {
+                if status == 1 { totals[p] += 1 }
+                totals[p + 1] += 1
+            }
+        }
+        if scope && (s.masked != 0 || s.project == 0 || s.project == r.project) {
+            if status <= 4 { totals[1 + status.to_u64()] += 1 }
+            totals[12] += 1
+            if r.tokens >= 0 {
+                totals[6] = add(totals[6], r.tokens)
+                totals[7] += 1
+                if r.day >= 0 && r.day < 14 {
+                    let d = 13 + r.day.to_u64()
+                    totals[d] = add(totals[d], r.tokens)
+                }
+            }
+            let src: u64 = if r.source == 1 { 8 } else { 10 }
+            totals[src] += 1
+            totals[src + 1] = add(totals[src + 1], r.tokens)
+        }
+        if relevant(s, r, status) {
+            let rank: i64 = if s.tab == 1 || status == 1 { 0 } else if attention && r.updated >= s.now - 86400 && r.updated <= s.now { 1 } else { 2 }
+            entries[count] = Entry { index: i.to_i64(), status, rank, updated: r.updated }
+            count += 1
+        }
+    }
+    sort_rows(mut entries, count)
+    count.to_i64()
+}
+
+test "leases and stale signals" {
+    let r = Record { source: 1, expires: 1100, turn: 900 }
+    assert classify(r, 1000) == 1
+    assert classify(r, 1100) == 4
+    r.ended = 950
+    assert classify(r, 1000) == 6
+    r = Record { source: 2, evidence: 11, updated: 1000 }
+    assert classify(r, 1599) == 1
+    assert classify(r, 1600) == 4
+    r.goal = 1
+    assert classify(r, 1600) == 2
+}
+
+test "unknown and overflow" {
+    assert add(-1, -1) == -1
+    assert add(-1, 0) == 0
+    assert add(std.i64.MAX, 1) == -2
+    assert add(-2, 2) == -2
+}

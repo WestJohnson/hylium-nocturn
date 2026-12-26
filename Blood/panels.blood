@@ -1,0 +1,177 @@
+namespace dashboard
+
+priv fn header(s: State) needs { Canvas } {
+    let w = s.width
+    let right = w - 25
+    if s.bot != 0 && s.tab == 0 && s.masked == 0 { Canvas.field(234, 22, w - 742, 126, 4, s.bot, 7) }
+    else if s.tab == 0 && s.source != 0 { label(234, 22, w - 742, 126, 4, source_name(s.source)) }
+    else { label(234, 22, w - 742, 126, 4, tab_name(s.tab)) }
+    if s.tab != 3 {
+        let attention = s.tab == 2
+        let selected = if attention { s.recent == 1 } else { s.status == 1 }
+        Canvas.box(right - 460, 24, 104, 32, 6, if selected { 11 } else { 2 })
+        Canvas.icon(right - 450, 33, 14, if selected { 6 } else { 5 }, if attention { "clock" } else { "waveform" })
+        label(right - 429, 32, 70, 112, if selected { 6 } else { 5 }, if attention { "Last 24h" } else { "Working" })
+        Canvas.hit(right - 460, 24, 104, 32, if attention { 6 } else { 4 }, 0)
+    }
+    else {
+        Canvas.box(422, 23, 318, 34, 9, 2)
+        let prev = if s.motion == 14 { s.previous_billing } else { s.billing }
+        let start = if prev == 2 { 638 } else { 425 + prev * 93 }
+        let finish = if s.billing == 2 { 638 } else { 425 + s.billing * 93 }
+        let x = start + (finish - start) * ease(s.progress, 0) / 1000
+        Canvas.box(x, 26, if s.billing == 2 { 99 } else if s.billing == 1 { 117 } else { 90 }, 28, 7, 11)
+        label(446, 32, 74, 112, if s.billing == 0 { 6 } else { 5 }, "Activity")
+        label(534, 32, 102, 112, if s.billing == 1 { 6 } else { 5 }, "Costs & limits")
+        Canvas.hit(422, 23, 95, 34, 14, 0)
+        Canvas.hit(517, 23, 121, 34, 14, 1)
+        label(658, 32, 80, 112, if s.billing == 2 { 6 } else { 5 }, "Providers")
+        Canvas.hit(638, 23, 102, 34, 14, 2)
+    }
+    Canvas.icon(right - 100, 32, 16, 5, if s.masked == 1 { "eye.slash.fill" } else { "eye" })
+    Canvas.icon(right - 62, 32, 16, 5, if s.paused == 1 { "play.fill" } else { "pause.fill" })
+    Canvas.icon(right - 24, 32, 16, 5, "arrow.clockwise")
+    for i in 0..3 { Canvas.hit(right - 108 + i.to_i64() * 38, 24, 32, 32, 11 + i.to_i64(), 0) }
+}
+
+priv fn bars(progress: i64, x: i64, y: i64, w: i64, height: i64, values: [i64], event: i64, dated: bool) needs { Canvas } {
+    let capacity: i64 = if event == 42 { 60 } else { 14 }
+    let peak: i64 = 1
+    for v in values { if v > peak { peak = v } }
+    for i in 0..capacity.to_u64() {
+        let left = x + i.to_i64() * w / capacity
+        let width = (i.to_i64() + 1) * w / capacity - (left - x) - 3
+        let index = i.to_i64() + values.len().to_i64() - capacity
+        let value: i64 = if index < 0 { -1 } else { values[index.to_u64()] }
+        Canvas.box(left, y, width, height, 2, 12)
+        if value >= 0 {
+            let scale = ease(progress, i.to_i64() * 320 / capacity)
+            let h = std.num.max(1, (value.to_f64() / peak.to_f64() * height.to_f64()).to_i64() * scale / 1000)
+            Canvas.box(left, y + height - h, width, h, 2, 13)
+        }
+        let day = if capacity == 14 { i.to_i64() - 13 } else { 99 }
+        if dated { Canvas.field(left, y + height + 8, width, 211, 5, day, 10) }
+        // Track, gutter and date are one target, including zero and absent readings.
+        let target = height + (if dated { 27 } else { 0 })
+        Canvas.tip(left, y, width + 3, target, value, day)
+        Canvas.hit(left, y, width + 3, target, event, i.to_i64())
+    }
+}
+
+priv fn summary(s: State, t: [i64]) needs { Canvas } {
+    let w = s.width - 260
+    let col = w / 3
+    let available = if s.source == 1 { s.hermes >= 0 } else if s.source == 2 { s.codex >= 0 } else { s.hermes >= 0 || s.codex >= 0 }
+    Canvas.box(234, 76, w, 108, 10, 2)
+    for i in 0..3 {
+        let x = 234 + i.to_i64() * col
+        if i > 0 { Canvas.box(x, 92, 1, 76, 0, 3) }
+        let icon = if i == 0 { "waveform" } else if i == 1 { "exclamationmark.circle" } else { "chart.bar.fill" }
+        Canvas.icon(x + 18, 93, 13, if i == 0 { 7 } else if i == 1 { 8 } else { 13 }, icon)
+        label(x + 38, 91, col - 50, 112, 4, if i == 0 { "Working" } else if i == 1 { "Needs attention" } else { "Reported tokens" })
+        let n = if i == 0 { t[2] } else if i == 1 { t[3] + t[4] + t[5] } else { t[6] }
+        label(x + 18, 110, col - 30, 330, if !available || n <= 0 { 4 } else if i == 0 { 7 } else if i == 1 { 8 } else { 13 }, if available { compact(n) } else { "—" })
+        let note = if !available { "No reading" } else if i == 0 { "Active sessions" } else if i == 1 { "${t[3]} blocked · ${t[4]} errors · ${t[5]} stale" } else { "Lifetime · bars by start date, 14d" }
+        label(x + 18, 154, col - 30, 11, 5, note)
+        if available { Canvas.hit(x, 76, col, 108, if i == 0 { 7 } else { 5 }, if i == 0 { 1 } else { i.to_i64() + 1 }) }
+    }
+    if available { bars(s.progress, 234 + 2 * col + 123, 112, col - 138, 30, t[13..27], 41, false) }
+}
+
+priv fn filters(s: State, count: i64, y: i64) needs { Canvas } {
+    let right = s.width - 26
+    label(234, y + 4, 130, 116, 4, if s.tab == 0 { "Workload" } else { "Session history" })
+    let n = if s.hermes < 0 && s.codex < 0 { "—" } else { "$count" }
+    label(if s.tab == 0 { 327 } else { 369 }, y + 7, 54, 212, 5, n)
+    for i in 0..3 {
+        if i == 2 && s.masked == 1 { continue }
+        let x = right - 120 - 148 * i.to_i64()
+        let w: i64 = if i == 0 { 120 } else { 138 }
+        Canvas.box(x, y, w, 28, 6, 2)
+        if i == 2 && s.project > 0 { Canvas.field(x + 10, y + 6, w - 33, 12, 6, s.project, 8) }
+        else {
+            let title = if i == 0 { state_name(s.status) } else if i == 1 { source_name(s.source) } else { "All projects" }
+            label(x + 10, y + 6, w - 33, 12, 4, title)
+        }
+        Canvas.icon(x + w - 20, y + 9, 10, 5, "chevron.down")
+        Canvas.hit(x, y, w, 28, 20 + i.to_i64(), 0)
+    }
+    let reset = right - (if s.masked == 1 { 330 } else { 478 })
+    if s.project > 0 || s.source > 0 || s.status > 0 || s.recent == 1 || Canvas.has(0, 11) {
+        label(reset, y + 6, 50, 12, 6, "Reset")
+        Canvas.hit(reset - 4, y, 50, 28, 1, s.tab)
+    }
+}
+
+priv fn table(s: State, rows: [Record], entries: [Entry]) needs { Canvas } {
+    let y: i64 = if s.tab == 0 { 204 } else { 76 }
+    let w = s.width - 260
+    let p = s.width - 508
+    let status = s.width - 340
+    filters(s, entries.len().to_i64(), y)
+    Canvas.box(234, y + 40, w, 34, 6, 2)
+    label(251, y + 50, 155, 210, 5, "AGENT & TASK")
+    label(p, y + 50, 156, 210, 5, "PROJECT & MODEL")
+    label(status, y + 50, 100, 210, 5, "STATUS")
+    label(status + 105, y + 50, 76, 610, 5, "TIME")
+    label(status + 192, y + 50, 80, 610, 5, "TOKENS")
+    column_insights(y + 40, p, status)
+    let start = y + 74
+    let h = s.height - start - 22
+    if entries.len() == 0 {
+        let unavailable = s.hermes < 0 && s.codex < 0 || s.source == 1 && s.hermes < 0 || s.source == 2 && s.codex < 0
+        if s.busy == 1 && unavailable {
+            label(234 + w / 2 - 80, start + h / 2 - 10, 245, 114, 5, "Reading local sessions…")
+            return
+        }
+        let msg = if unavailable { "Local source unavailable" } else if s.recent == 1 { "No matching issues in the last 24 hours" } else if s.status == 1 { "No matching active sessions" } else { "No matching sessions" }
+        label(234 + w / 2 - 113, start + h / 2 - 24, 320, 114, 4, msg)
+        label(234 + w / 2 - 67, start + h / 2 + 5, 180, 13, 6, if unavailable { "Source details" } else if s.recent == 1 { "Include older activity" } else { "Show all sessions" })
+        Canvas.hit(234 + w / 2 - 80, start + h / 2, 180, 32, if unavailable { 23 } else if s.recent == 1 { 6 } else { 1 }, 1)
+        return
+    }
+    Canvas.clip(234, start, w, h)
+    let first = (s.scroll / 62).to_u64()
+    let last = std.num.min(entries.len(), first + (h / 62).to_u64() + 2)
+    for i in first..last {
+        let e = entries[i]
+        let row = rows[e.index.to_u64()]
+        let offset = if s.motion == 10 { 0 } else { 12 * (1000 - ease(s.progress, std.num.min(450, (i - first).to_i64() * 50))) / 1000 }
+        let top = start + i.to_i64() * 62 - s.scroll + offset
+        let color = state_color(e.status)
+        if e.index == key_cursor(s) {
+            Canvas.box(234, top, w, 62, 5, 11)
+            Canvas.box(234, top + 10, 3, 42, 1, 6)
+        } else if e.status == 1 {
+            Canvas.box(234, top, w, 62, 0, 14)
+            Canvas.box(234, top + 14, 2, 34, 1, 7)
+        }
+        Canvas.icon(254, top + 22, 17, if row.source == 1 { 6 } else { 13 }, if row.source == 1 { "square.stack.3d.up.fill" } else { "chevron.left.forwardslash.chevron.right" })
+        if s.masked == 1 {
+            label(286, top + 11, p - 304, 113, 4, if row.bot > 0 { "Bot ${row.bot}  ·  Hermes" } else { source_name(row.source) })
+            label(286, top + 32, p - 304, 12, 5, reason(row, e.status))
+            label(p, top + 11, 154, 13, 5, "Hidden")
+        } else {
+            Canvas.field(286, top + 11, p - 304, 113, 4, e.index, 0)
+            if Canvas.has(e.index, 1) { Canvas.field(286, top + 32, p - 304, 12, 5, e.index, 1) }
+            else { label(286, top + 32, p - 304, 12, 5, reason(row, e.status)) }
+            Canvas.field(p, top + 11, 154, 13, 4, e.index, 2)
+        }
+        Canvas.field(p, top + 32, 154, 211, 5, e.index, 3)
+        Canvas.icon(status, top + 24, 13, color, state_icon(e.status))
+        label(status + 20, top + 23, 84, 112, color, state_name(e.status))
+        let stamp = if e.status != 1 { row.updated } else if row.turn > 0 { row.turn } else { row.started }
+        label(status + 102, top + 13, 79, 612, 4, span(stamp, s.now))
+        label(status + 102, top + 33, 79, 410, 5, if e.status != 1 { "last seen" } else if row.turn > 0 { "elapsed" } else { "session" })
+        label(status + 192, top + 23, 80, 612, 4, compact(row.tokens))
+        Canvas.icon(status + 288, top + 26, 10, 5, "chevron.right")
+        Canvas.box(250, top + 61, w - 32, 1, 0, 3)
+        Canvas.hit(234, top, w, 62, 10, e.index)
+    }
+    Canvas.end()
+    let full = entries.len().to_i64() * 62
+    if full > h {
+        let thumb = std.num.max(28, h * h / full)
+        Canvas.box(s.width - 22, start + s.scroll * (h - thumb) / (full - h), 4, thumb, 2, 5)
+    }
+}

@@ -1,0 +1,7 @@
+{
+  "python": "from hylium import watch\n\nwith watch(\"Indexer\") as agent:\n    agent.update(task=\"Indexing\")\n    result = index_catalog()\n",
+  "crewai": "from hylium import watch\n\nwith watch(\"Research\", source=\"crewai\") as agent:\n    result = agent.kickoff(crew, inputs=inputs)\n",
+  "langgraph": "from hylium import watch\n\nwith watch(\"Graph\", source=\"langgraph\") as agent:\n    result = agent.invoke(graph, state)\n",
+  "autogen": "from hylium import watch\n\nasync def run_team(team, task):\n    with watch(\"Team\", source=\"autogen\") as agent:\n        return await agent.run(team, task=task)\n",
+  "node": "const { watch } = require('./hylium.cjs');\n\nasync function runWorker() {\n  return watch('Indexer', async agent => {\n    agent.update({ task: 'Indexing' });\n    return indexCatalog();\n  });\n}\n"
+}

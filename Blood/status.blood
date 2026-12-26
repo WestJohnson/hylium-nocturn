@@ -1,0 +1,41 @@
+namespace dashboard
+
+// Unfiltered status item facts. Source-specific lifetime totals never include
+// the other store, a child a second time, or a subscription estimate.
+@repr(C)
+@derive(Copy)
+pub struct StatusFacts {
+    working: i64 = 0, attention: i64 = 0, hermes: i64 = -1
+}
+@export("dashboard_facts")
+pub fn facts(s: State, rows: [Record], mut result: StatusFacts) {
+    result = StatusFacts {}
+    for r in rows {
+        let code = classify(r, s.now)
+        if code == 1 { result.working += 1 }
+        if code >= 2 && code <= 4 { result.attention += 1 }
+        if r.source == 1 { result.hermes = add(result.hermes, r.tokens) }
+    }
+}
+
+test "menu scope ignores the board filters and counts current working and attention rows" {
+    let rows: Vec<Record> = [Record { source: 1, expires: 130, tokens: 40 }, Record { source: 2, evidence: 11, updated: 20, tokens: 800 }, Record { source: 1, evidence: 5, tokens: 2 }]
+    let counts = StatusFacts {}
+    facts(State { now: 100, source: 2, masked: 1, status: 5, project: 3 }, rows, mut counts)
+    assert counts.working == 2 && counts.attention == 1 && counts.hermes == 42
+    facts(State { now: 130 }, rows, mut counts)
+    assert counts.working == 1 && counts.attention == 2
+    facts(State { now: 620 }, rows, mut counts)
+    assert counts.working == 0 && counts.attention == 3
+}
+
+test "menu preserves zero, missing and overflow" {
+    let counts = StatusFacts {}
+    let rows: Vec<Record> = [Record { source: 1 }, Record { source: 1, tokens: 0 }, Record { source: 1, tokens: std.i64.MAX }, Record { source: 1, tokens: 1 }]
+    facts(State {}, rows[0..1], mut counts)
+    assert counts.hermes == -1
+    facts(State {}, rows[0..2], mut counts)
+    assert counts.hermes == 0
+    facts(State {}, rows, mut counts)
+    assert counts.hermes == -2
+}

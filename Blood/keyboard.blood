@@ -1,0 +1,115 @@
+namespace dashboard
+
+// The keyboard cursor shares `selected` with the inspector, so State keeps its
+// layout: an open inspector holds a record index, a closed one holds
+// -2 - index for the highlighted row, and -1 means no highlight.
+pub fn key_cursor(s: State) -> i64 {
+    if s.selected < -1 { -2 - s.selected } else { s.selected }
+}
+
+priv fn key_row(s: State, entries: [Entry]) -> i64 {
+    let id = key_cursor(s)
+    for i in 0..entries.len() { if entries[i].index == id { return i.to_i64() } }
+    -1
+}
+
+// Mac virtual key codes: 125 down, 126 up, 121 page down, 116 page up,
+// 115 home, 119 end, 36 return. Rows and list height match `table`.
+// Entries must hold only the rows that `query` counted.
+@export("dashboard_key")
+pub fn key(mut s: State, entries: [Entry], key_code: i64) -> i64 {
+    let last = entries.len().to_i64() - 1
+    if s.tab >= 3 || last < 0 { return 0 }
+    let paging = key_code == 121 || key_code == 116
+    let jumping = key_code == 115 || key_code == 119
+    if key_code != 125 && key_code != 126 && key_code != 36 && !paging && !jumping { return 0 }
+    if key_code == 36 && s.selected >= 0 { return 1 }
+    let height = s.height - (if s.tab == 0 { 300 } else { 172 })
+    let limit = std.num.max(0, (last + 1) * 62 - height)
+    let scroll = std.num.clamp(s.scroll, 0, limit)
+    let found = key_row(s, entries)
+    // Without a listed cursor, start from the first fully visible row.
+    let row = if found >= 0 { found } else { std.num.min(last, (scroll + 61) / 62) }
+    if key_code == 125 && found >= 0 { row += 1 }
+    if key_code == 126 && found >= 0 { row -= 1 }
+    if paging {
+        let page = std.num.max(1, height / 62)
+        let step = if key_code == 121 { page } else { -page }
+        row += step
+        scroll += step * 62
+    }
+    if key_code == 115 { row = 0 }
+    if key_code == 119 { row = last }
+    row = std.num.clamp(row, 0, last)
+    scroll = std.num.clamp(scroll, 0, limit)
+    let top = row * 62
+    if top + 62 > scroll + height { scroll = top + 62 - height }
+    if top < scroll { scroll = top }
+    s.scroll = scroll
+    let index = entries[row.to_u64()].index
+    s.selected = if s.selected >= 0 || key_code == 36 { index } else { -2 - index }
+    1
+}
+
+// Record indices run backwards from 40 so they never equal row positions.
+priv fn key_entries(n: u64) -> Vec<Entry> {
+    let entries: Vec<Entry> = []
+    for i in 0..n { entries.push(Entry { index: 40 - i.to_i64() }) }
+    entries
+}
+
+test "keyboard arrows move the cursor and reveal its row" {
+    let e = key_entries(20)
+    let s = State { height: 650 }
+    for i in 0..6 {
+        assert key(mut s, e, 125) == 1
+        assert key_cursor(s) == 40 - i.to_i64() && s.selected < -1
+        assert s.scroll == (if i < 5 { 0 } else { 22 })
+    }
+    assert key(mut s, e, 126) == 1 && key_cursor(s) == 36 && s.scroll == 22
+    for i in 0..5 { assert key(mut s, e, 126) == 1 && key_cursor(s) == std.num.min(40, 37 + i.to_i64()) }
+    assert s.scroll == 0
+}
+
+test "keyboard paging, home and end clamp" {
+    let e = key_entries(20)
+    let s = State { height: 650 }
+    assert key(mut s, e, 119) == 1 && key_cursor(s) == 21 && s.scroll == 890
+    assert key(mut s, e, 125) == 1 && key_cursor(s) == 21 && s.scroll == 890
+    assert key(mut s, e, 116) == 1 && key_cursor(s) == 26 && s.scroll == 580
+    assert key(mut s, e, 121) == 1 && key_cursor(s) == 21 && s.scroll == 890
+    assert key(mut s, e, 121) == 1 && key_cursor(s) == 21 && s.scroll == 890
+    assert key(mut s, e, 115) == 1 && key_cursor(s) == 40 && s.scroll == 0
+    assert key(mut s, e, 116) == 1 && key_cursor(s) == 40 && s.scroll == 0
+    assert key(mut s, e, 121) == 1 && key_cursor(s) == 35 && s.scroll == 310
+    s.tab = 1
+    assert key(mut s, e, 119) == 1 && s.scroll == 762
+    let short = key_entries(3)
+    s = State { height: 650 }
+    assert key(mut s, short, 119) == 1 && key_cursor(s) == 38 && s.scroll == 0
+    s = State { height: 300 }
+    assert key(mut s, e, 119) == 1 && key_cursor(s) == 21 && s.scroll == 1178
+}
+
+test "keyboard return opens and the inspector follows" {
+    let e = key_entries(20)
+    let s = State { height: 650, scroll: 100 }
+    assert key(mut s, e, 36) == 1 && s.selected == 38 && s.scroll == 100
+    assert key(mut s, e, 125) == 1 && s.selected == 37
+    assert key(mut s, e, 36) == 1 && s.selected == 37
+    s.selected = -2 - 21
+    assert key(mut s, e, 36) == 1 && s.selected == 21 && s.scroll == 890
+    s.selected = 99
+    assert key(mut s, e, 125) == 1 && s.selected == 25 && s.scroll == 890
+}
+
+test "keyboard leaves other keys, empty lists and usage alone" {
+    let e = key_entries(20)
+    let none = key_entries(0)
+    let s = State { height: 650, scroll: 62 }
+    assert key(mut s, e, 53) == 0 && key(mut s, e, 0) == 0
+    assert key(mut s, none, 125) == 0 && key(mut s, none, 36) == 0
+    s.tab = 3
+    assert key(mut s, e, 125) == 0 && key(mut s, e, 36) == 0
+    assert s.selected == -1 && s.scroll == 62
+}

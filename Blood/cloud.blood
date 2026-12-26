@@ -1,0 +1,104 @@
+namespace dashboard
+
+// One compact view over the selected hosts. The native side owns only strings
+// and the I/O boundary. A remote observation never enters local billing.
+priv fn cloud_view(s: State, fleet: [i64]) needs { Canvas } {
+    let w = s.width - 260
+    let right = s.width - 26
+    let n: i64 = if fleet.len() < 8 { 0 } else { fleet[0] }
+    label(234, 22, 245, 126, 4, "Agent hub")
+    Canvas.box(right - 405, 23, 129, 33, 8, 2)
+    Canvas.icon(right - 392, 32, 14, 6, "puzzlepiece.extension")
+    label(right - 371, 31, 94, 113, 4, "Integrations")
+    Canvas.hit(right - 405, 23, 129, 33, 77, 0)
+    Canvas.box(right - 265, 23, 140, 33, 8, 11)
+    Canvas.icon(right - 252, 32, 14, 6, "plus")
+    label(right - 230, 31, 96, 113, 6, "Add server")
+    Canvas.hit(right - 265, 23, 140, 33, 71, 0)
+    for i in 0..3 {
+        let x = right - 108 + i.to_i64() * 38
+        Canvas.icon(x + 8, 32, 16, 5, if i == 0 { if s.masked == 1 { "eye.slash.fill" } else { "eye" } } else if i == 1 { if s.paused == 1 { "play.fill" } else { "pause.fill" } } else { "arrow.clockwise" })
+        Canvas.hit(x, 24, 32, 32, 11 + i.to_i64(), 0)
+    }
+    if n == 0 || (n == 1 && fleet.len() == 8 && fleet[1] == 0 && fleet[3] == 0 && fleet[5] == 0 && fleet[7] == 1) {
+        let y = 82 + (s.height - 650) / 4
+        Canvas.box(234, y, w, 335, 14, 2)
+        Canvas.box(264, y + 30, 60, 60, 17, 11)
+        Canvas.icon(275, y + 42, 37, 6, "cloud")
+        label(264, y + 114, w - 65, 123, 4, "Connect an agent")
+        label(264, y + 155, w - 65, 14, 5, "Hylium Nocturn detects OpenClaw, Claude Code and Cursor sessions on this Mac.")
+        label(264, y + 181, w - 65, 14, 5, "Add live hooks, connect a framework, or monitor a server over SSH.")
+        Canvas.box(264, y + 236, 181, 43, 9, 6)
+        Canvas.icon(280, y + 249, 16, 0, "plus.circle")
+        label(307, y + 248, 130, 114, 0, "Integrations")
+        Canvas.hit(264, y + 236, 181, 43, 77, 0)
+        label(470, y + 249, 194, 113, 13, "VPS setup guide  ↗")
+        Canvas.hit(457, y + 236, 193, 43, 75, 0)
+        Canvas.hit(234, y + 16, w, 205, 77, 0)
+        label(234, y + 361, w, 112, 5, "VPS REQUIREMENTS")
+        for i in 0..3 {
+            let x = 234 + i.to_i64() * w / 3
+            Canvas.icon(x, y + 397, 18, if i == 0 { 7 } else if i == 1 { 13 } else { 10 }, if i == 0 { "key" } else if i == 1 { "checkmark.shield" } else { "terminal" })
+            label(x + 29, y + 398, w / 3 - 40, 113, 4, if i == 0 { "Key-based SSH" } else if i == 1 { "Verified host key" } else { "Python 3.9+" })
+            Canvas.hit(x, y + 382, w / 3, 50, 75, i.to_i64())
+        }
+        return
+    }
+    Canvas.box(234, 76, w, 94, 10, 2)
+    for i in 0..3 {
+        let x = 234 + i.to_i64() * w / 3
+        if i > 0 { Canvas.box(x, 93, 1, 60, 0, 3) }
+        let title = if i == 0 { "Locations online" } else if i == 1 { "Working now" } else { "Offline locations" }
+        label(x + 19, 91, w / 3 - 45, 113, 5, title)
+        let value = if i == 0 { "${fleet[6]} / $n" } else if i == 1 { if fleet[7] == 0 { "—" } else { "${fleet[2]}" } } else { "${fleet[3]}" }
+        label(x + 19, 114, w / 3 - 50, 326, if i == 0 { 13 } else if i == 1 { 7 } else if fleet[3] > 0 { 8 } else { 4 }, value)
+        Canvas.icon(x + w / 3 - 32, 95, 12, 5, "chevron.right")
+        Canvas.hit(x, 76, w / 3, 94, if i == 1 { 76 } else { 72 }, i.to_i64())
+    }
+    Canvas.box(234, 187, 200, 32, 7, 2)
+    Canvas.field(246, 195, 157, 113, 4, 0, 80)
+    Canvas.icon(409, 197, 12, 5, "chevron.down")
+    Canvas.hit(234, 187, 200, 32, 72, 0)
+    label(450, 195, w - 405, 12, if fleet[3] > 0 || fleet[5] > 0 { 8 } else { 5 }, if s.paused == 1 { "Monitoring paused" } else if fleet[4] > 0 { "Checking locations…" } else if fleet[3] > 0 { "Connection issue  ·  View status" } else if fleet[5] > 0 { "Limited results  ·  View status" } else { "This Mac · 10s    /    Servers · 60s" })
+    Canvas.hit(442, 187, w - 385, 32, 73, 0)
+    label(right - 182, 195, 182, 413, 6, "Location status  ›")
+    Canvas.hit(right - 180, 187, 180, 32, 73, 0)
+    label(236, 243, 110, 110, 5, "STATE")
+    label(360, 243, 152, 110, 5, "AGENT  /  LOCATION")
+    label(234 + w * 45 / 100, 243, 174, 110, 5, "TASK  /  MODEL")
+    label(right - 185, 243, 93, 410, 5, "UPDATED")
+    label(right - 87, 243, 78, 410, 5, "TOKENS")
+    Canvas.hit(234, 234, w, 31, 75, 0)
+    Canvas.box(234, 265, w, 1, 0, 3)
+    let count = (fleet.len() - 8) / 4
+    if count == 0 {
+        label(234, 310, w, 116, 4, if fleet[4] > 0 { "Reading agent metadata…" } else if fleet[7] == 0 { "No fresh agent data available" } else { "No matching agents reported" })
+        label(234, 341, w, 13, 13, "View supported integrations  ›")
+        Canvas.hit(234, 294, w, 78, 77, 0)
+    }
+    let top = 267
+    Canvas.clip(230, top, w + 8, s.height - top - 43)
+    let first = (s.scroll / 62).to_u64()
+    for i in first..count {
+        let y = top + i.to_i64() * 62 - s.scroll
+        if y >= s.height - 43 { break }
+        let k = i * 4 + 8
+        let code = fleet[k]
+        let color = state_color(code)
+        let x = 234 + w * 45 / 100
+        Canvas.icon(236, y + 23, 14, color, state_icon(code))
+        label(258, y + 22, 90, 112, color, state_name(code))
+        Canvas.field(360, y + 11, x - 375, 114, 4, i.to_i64(), 81)
+        Canvas.field(360, y + 33, x - 375, 12, 5, i.to_i64(), 82)
+        Canvas.field(x, y + 11, right - x - 197, 13, 4, i.to_i64(), 83)
+        Canvas.field(x, y + 33, right - x - 197, 12, 5, i.to_i64(), 84)
+        label(right - 185, y + 22, 93, 612, 5, span(fleet[k + 2], s.now))
+        label(right - 87, y + 22, 78, 612, 4, compact(fleet[k + 1]))
+        Canvas.box(234, y + 61, w, 1, 0, 3)
+        Canvas.hit(230, y, w + 8, 62, 74, i.to_i64())
+    }
+    Canvas.end()
+    let noun = if count == 1 { "agent" } else { "agents" }
+    label(234, s.height - 32, w, 12, 5, "$count $noun shown   ·   Stale rows show the last report.   ·   VPS setup guide  ↗")
+    Canvas.hit(234, s.height - 41, w, 39, 75, 0)
+}

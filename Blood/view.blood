@@ -1,0 +1,177 @@
+namespace dashboard
+
+// All layout, data presentation, hit testing regions and interaction policy live
+// here. The AppKit bridge paints primitives and hosts the native search field.
+// Style = point size + 100 bold + 200 tabular + 400 right alignment.
+extern service Canvas {
+    fn text(x: i64, y: i64, w: i64, style: i64, color: i64, label: [u8]) = "ad_text"
+    fn box(x: i64, y: i64, w: i64, h: i64, radius: i64, color: i64) = "ad_box"
+    fn hit(x: i64, y: i64, w: i64, h: i64, event: i64, value: i64) = "ad_hit"
+    fn icon(x: i64, y: i64, size: i64, color: i64, symbol: [u8]) = "ad_icon"
+    fn field(x: i64, y: i64, w: i64, style: i64, color: i64, row: i64, key: i64) = "ad_field"
+    fn clip(x: i64, y: i64, w: i64, h: i64) = "ad_clip"
+    fn signature(x: i64, y: i64, w: i64, h: i64) = "ad_signature"
+    fn has(row: i64, key: i64) -> bool = "ad_has"
+    fn end() = "ad_end"
+    fn tip(x: i64, y: i64, w: i64, h: i64, value: i64, day: i64) = "ad_tip"
+}
+
+// Moonlight palette indexed by the bridge: 0 canvas, 1 rail, 2 panel, 3 rule,
+// 4 ink, 5 quiet, 6 lavender, 7 mint, 8 lemon, 9 pink, 10 mauve, 11 selection, 13 sky.
+priv fn label(x: i64, y: i64, w: i64, style: i64, color: i64, value: str) needs { Canvas } {
+    Canvas.text(x, y, w, style, color, value)
+}
+
+priv fn compact(n: i64) -> str {
+    if n < 0 { return "—" }
+    if n < 1000 { return "$n" }
+    let unit: i64 = if n < 1000000 { 1000 } else if n < 1000000000 { 1000000 } else if n < 1000000000000 { 1000000000 } else { 1000000000000 }
+    let suffix = if unit == 1000 { "K" } else if unit == 1000000 { "M" } else if unit == 1000000000 { "B" } else { "T" }
+    let whole = n / unit
+    if whole >= 100 { return "$whole$suffix" }
+    let part = n % unit / (unit / 10)
+    if part == 0 { return "$whole$suffix" }
+    "$whole.$part$suffix"
+}
+
+priv fn span(t: i64, now: i64) -> str {
+    if t <= 0 || t > now { return "—" }
+    let seconds = now - t
+    if seconds < 60 { return "${seconds}s" }
+    if seconds < 3600 { return "${seconds / 60}m ${seconds % 60}s" }
+    if seconds < 86400 { return "${seconds / 3600}h ${seconds / 60 % 60}m" }
+    "${seconds / 86400}d ${seconds / 3600 % 24}h"
+}
+
+priv fn state_name(status: i64) -> str {
+    match status {
+        1 => "Working", 2 => "Blocked", 3 => "Error", 4 => "Stale",
+        5 => "Idle", 6 => "Finished", 7 => "Unknown", _ => "All states",
+    }
+}
+priv fn state_color(status: i64) -> i64 {
+    match status { 1 => 7, 2 => 8, 3 => 9, 4 => 10, _ => 5 }
+}
+priv fn state_icon(status: i64) -> str {
+    match status {
+        1 => "waveform", 2 => "pause.circle", 3 => "exclamationmark.triangle",
+        4 => "clock.badge.exclamationmark", 5 => "moon", 6 => "checkmark.circle", _ => "questionmark.circle",
+    }
+}
+priv fn reason(r: Record, status: i64) -> str {
+    if r.source == 1 {
+        if status == 1 && r.expires > 0 { return "Active turn lease" }
+        if status == 1 { return "Recent subagent activity · inferred" }
+        match status {
+            2 => "Session ended blocked", 3 => "Session failed", 4 => "Turn lease expired",
+            5 => "Open, no active turn", 6 => "Session ended", _ => "No turn telemetry",
+        }
+    } else if status == 1 {
+        match r.item {
+            1 => "Running a command", 2 => "Editing files", 3 => "Searching the web",
+            4 => "Using a tool", 5 => "Coordinating agents", 6 => "Compacting context",
+            7 => "Composing a response", 8 => "Planning", 9 => "Generating an image", _ => "Turn in progress",
+        }
+    } else {
+        match status {
+            2 => "Goal marked blocked", 3 => "Latest turn failed", 4 => "No activity for 10 minutes",
+            5 => "Latest turn interrupted", 6 => "Latest turn completed", _ => "No recorded turn information",
+        }
+    }
+}
+priv fn tab_name(tab: i64) -> str {
+    match tab { 1 => "Sessions", 2 => "Needs attention", 3 => "Token usage", _ => "Overview" }
+}
+priv fn source_name(source: i64) -> str {
+    match source { 1 => "OMH · Hermes", 2 => "Codex", _ => "All sources" }
+}
+priv fn nav(y: i64, title: str, icon: str, selected: bool, number: i64, color: i64, event: i64, value: i64) needs { Canvas } {
+    if selected {
+        Canvas.box(12, y, 184, 31, 6, 11)
+        Canvas.box(12, y + 8, 2, 15, 1, 6)
+    }
+    Canvas.icon(22, y + 8, 14, if selected { 6 } else { color }, icon)
+    label(46, y + 7, 115, if selected { 113 } else { 13 }, 4, title)
+    if number >= 0 { label(146, y + 8, 41, 611, 5, if number < 100000 { "$number" } else { compact(number) }) }
+    Canvas.hit(12, y, 184, 31, event, value)
+}
+priv fn sidebar(s: State, totals: [i64], fleet: [i64]) needs { Canvas } {
+    Canvas.box(0, 0, 208, s.height, 0, 1)
+    Canvas.box(207, 0, 1, s.height, 0, 3)
+    let lift = if s.motion == 10 { 0 } else { 7 * (1000 - ease(s.progress, 0)) / 1000 }
+    if lift > 0 { Canvas.clip(16, 20, 11 + 37 * ease(s.progress, 0) / 1000, 51) }
+    Canvas.icon(17, 17 + lift, 46, 6, "signal")
+    if lift > 0 { Canvas.end() }
+    label(66, 18, 139, 116, 4, "Hylium Nocturn")
+    Canvas.signature(70, 43, 104, 24)
+    Canvas.hit(12, 12, 187, 57, 30, 0)
+    let available = s.hermes >= 0 || s.codex >= 0
+    for i in 0..4 {
+        let t = i.to_i64()
+        let icon = match t { 1 => "rectangle.stack", 2 => "exclamationmark.circle", 3 => "chart.bar.xaxis", _ => "square.grid.2x2" }
+        let count = if !available { -1 } else if t == 1 { totals[0] } else if t == 2 { totals[1] } else { -1 }
+        nav(89 + t * 33, tab_name(t), icon, s.tab == t && (t != 0 || s.source == 0), count, 5, 1, t)
+    }
+    if s.motion >= 101 && s.motion <= 104 && s.tab >= 0 && s.tab <= 3 {
+        let start = s.motion - 101
+        let y = 97 + start * 33 + (s.tab - start) * 33 * ease(s.progress, 0) / 1000
+        Canvas.box(12, y, 3, 15, 1, 6)
+    }
+    label(22, 244, 150, 210, 5, "SOURCES")
+    nav(264, "OMH · Hermes", "square.stack.3d.up.fill", s.tab == 0 && s.source == 1 && s.bot == 0, s.hermes, 6, 2, 1)
+    nav(297, "Codex", "chevron.left.forwardslash.chevron.right", s.tab == 0 && s.source == 2, s.codex, 13, 2, 2)
+    let watched = fleet.len() >= 8 && fleet[0] > 0
+    nav(330, "Agent hub", "network", s.tab == 4, if watched && fleet[7] > 0 { fleet[2] } else { -1 }, if watched && fleet[3] > 0 { 8 } else { 7 }, 1, 4)
+    let active: i64 = 0
+    for i in 0..s.bots.to_u64() { if totals[32 + i] > 0 { active += 1 } }
+    label(22, 383, 102, 210, 5, if s.hermes < 0 && s.bots == 0 { "OMH BOTS · —" } else { "OMH BOTS · ${s.bots}" })
+    if active > 0 { label(119, 382, 68, 411, 7, "$active active") }
+    Canvas.clip(0, 402, 207, s.height - 472)
+    let y = 404 - s.rail
+    for group in 0..2 {
+        for i in 0..s.bots.to_u64() {
+            let n = totals[32 + i]
+            if (n > 0) != (group == 0) { continue }
+            let id = i.to_i64() + 1
+            if y + 32 > 402 && y + 26 <= s.height - 70 {
+                if s.bot == id && s.tab == 0 { Canvas.box(12, y, 184, 31, 6, 11) }
+                Canvas.icon(23, y + 9, 12, if n > 0 { 7 } else { 5 }, if n > 0 { "waveform" } else { "circle" })
+                if s.masked == 1 { label(46, y + 7, 118, 13, 4, "Bot $id") }
+                else { Canvas.field(46, y + 7, 118, 13, 4, id, 7) }
+                if n > 0 { label(155, y + 8, 32, 611, 7, "$n") }
+                Canvas.hit(12, y, 184, 31, 3, id)
+            }
+            y += 33
+        }
+    }
+    Canvas.end()
+    let track = s.height - 474
+    if s.bots * 33 > track {
+        let thumb = std.num.max(24, track * track / (s.bots * 33))
+        Canvas.box(199, 404 + s.rail * (track - thumb) / (s.bots * 33 - track), 3, thumb, 1, 3)
+    }
+    Canvas.box(12, s.height - 68, 184, 1, 0, 3)
+    let text = if s.paused == 1 { "Paused" } else if s.busy == 1 { "Refreshing…" } else if !available { "Offline" } else if s.warnings > 0 { "Partial data" } else { if watched { "Local sources" } else { "Live · local only" } }
+    Canvas.box(22, s.height - 44, 6, 6, 3, if s.paused == 1 || s.warnings > 0 || !available { 8 } else { 7 })
+    label(38, s.height - 51, 150, 112, 4, text)
+    Canvas.field(38, s.height - 33, 148, 11, 5, s.now, 9)
+    Canvas.icon(171, s.height - 40, 13, 5, "info.circle")
+    Canvas.hit(12, s.height - 66, 184, 64, 23, 0)
+}
+
+@export("dashboard_draw")
+pub fn draw(s: State, rows: [Record], entries: [Entry], totals: [i64], samples: [i64], meters: [Meter], account: [i64], fleet: [i64], providers: [i64]) needs { Canvas } {
+    if totals.len() < 32 + s.bots.to_u64() { return }
+    Canvas.box(0, 0, s.width, s.height, 0, 0)
+    sidebar(s, totals, fleet)
+    if s.tab == 4 { cloud_view(s, fleet)
+        return
+    }
+    header(s)
+    if s.tab == 0 { summary(s, totals) }
+    if s.tab != 3 { table(s, rows, entries) }
+    else if s.billing == 2 { provider_view(s, providers) }
+    else if s.billing == 1 { billing(s, rows, meters, account) }
+    else { usage(s, totals, samples) }
+    if s.selected >= 0 && s.selected < rows.len().to_i64() { inspector(s, rows, meters) }
+}

@@ -1,0 +1,107 @@
+namespace dashboard
+
+priv fn usage(s: State, t: [i64], samples: [i64]) needs { Canvas } {
+    let w = s.width - 260
+    let col = w / 3
+    if s.project > 0 && s.masked == 0 { Canvas.field(757, 32, w - 672, 113, 6, s.project, 8) }
+    else if s.bot > 0 && s.masked == 0 { Canvas.field(757, 32, w - 672, 113, 6, s.bot, 7) }
+    else { label(757, 32, w - 672, 113, 6, source_name(s.source)) }
+    Canvas.hit(752, 24, w - 664, 32, 40, 0)
+    Canvas.box(234, 76, w, 96, 10, 2)
+    for i in 0..3 {
+        let x = 234 + i.to_i64() * col
+        if i > 0 { Canvas.box(x, 92, 1, 64, 0, 3) }
+        let n = if i == 0 { t[6] } else if i == 1 { t[9] } else { t[11] }
+        let title = if i == 0 { "Reported tokens" } else { source_name(i.to_i64()) }
+        label(x + 19, 94, col - 50, 112, 5, title)
+        Canvas.icon(x + col - 32, 95, 13, 5, "info.circle")
+        Canvas.hit(x, 76, col, 96, 40, i.to_i64())
+        label(x + 19, 115, col - 32, 326, if i == 0 { 4 } else if i == 1 { 6 } else { 13 }, compact(n))
+    }
+    label(234, 198, 400, 116, 4, "Session totals by start date")
+    label(234, 222, w, 12, 5, "14 days · lifetime tokens by local start date, not daily spend. Click any bar for details.")
+    Canvas.icon(459, 201, 13, 5, "info.circle")
+    Canvas.hit(234, 191, w, 54, 41, -1)
+    let height = (s.height - 436) / 2
+    bars(s.progress, 234, 259, w, height, t[13..27], 41, true)
+    let y = 314 + height
+    label(234, y, w, 116, 4, "Live token increases")
+    Canvas.icon(403, y + 3, 13, 5, "info.circle")
+    Canvas.hit(234, y - 4, w, 53, 42, -1)
+    label(234, y + 25, w, 12, 5, "All sources · last 60 refresh intervals · new sessions and counter resets excluded.")
+    if samples.len() == 0 {
+        label(234, y + 72, w, 13, 5, "Waiting for a second reading…")
+        Canvas.hit(234, y + 53, w, height, 42, -1)
+    } else { bars(s.progress, 234, y + 53, w, height, samples, 42, false) }
+    Canvas.box(234, s.height - 50, w, 1, 0, 3)
+    let coverage = if t[12] == 0 { "No sessions in scope" } else { "${t[7]} of ${t[12]} sessions report usage" }
+    label(234, s.height - 34, w, 12, 5, "$coverage  ·  — means unavailable  ·  Provider counters are not billing data.")
+    insight_hit(234, s.height - 47, w, 40, 40, 0)
+}
+
+priv fn inspector(s: State, rows: [Record], meters: [Meter]) needs { Canvas } {
+    let id = s.selected
+    let r = rows[id.to_u64()]
+    let status = classify(r, s.now)
+    let x = s.width - 410 + (if s.motion == 10 { 410 * (1000 - ease(s.progress, 0)) / 1000 } else { 0 })
+    Canvas.hit(0, 0, s.width, s.height, 10, -1)
+    Canvas.box(0, 0, x, s.height, 0, 15)
+    Canvas.box(x, 0, 410, s.height, 0, 2)
+    Canvas.box(x, 0, 1, s.height, 0, 3)
+    Canvas.hit(x, 0, 410, s.height, 0, 0)
+    label(x + 24, 26, 300, 119, 4, "Session details")
+    Canvas.icon(x + 368, 32, 14, 5, "xmark")
+    Canvas.hit(x + 360, 22, 32, 32, 10, -1)
+    let c = state_color(status)
+    Canvas.icon(x + 24, 80, 15, c, state_icon(status))
+    label(x + 48, 78, 112, 113, c, state_name(status))
+    label(x + 136, 78, 229, 12, 5, reason(r, status))
+    insight_hit(x + 16, 69, 378, 34, 50, status)
+    if s.masked == 0 && Canvas.has(id, 1) { Canvas.field(x + 24, 114, 340, 115, 4, id, 1) }
+    else { label(x + 24, 114, 340, 115, 4, source_name(r.source)) }
+    insight_hit(x + 16, 104, 378, 38, 49, status)
+    Canvas.box(x + 24, 153, 362, 1, 0, 3)
+    let extra = r.meter > 0 && r.meter <= meters.len().to_i64()
+    let meter = if extra { meters[(r.meter - 1).to_u64()] } else { Meter {} }
+    let fields: u64 = if extra { 16 } else { 11 }
+    for i in 0..fields {
+        let stride: i64 = if extra { 23 } else { 33 }
+        let y = 164 + i.to_i64() * stride
+        insight_hit(x + 16, y + 8 - stride / 2, 378, stride, 52 + i.to_i64(), status)
+        let title = match i {
+            0 => "Agent", 1 => "Project", 2 => "Model", 3 => "Session start", 4 => "Last activity",
+            5 => "Turn start", 6 => if r.source == 2 { "Turn end" } else { "Session end" }, 7 => "Total tokens", 8 => "Input", 9 => "Output", 10 => "API calls", 11 => "Cache read", 12 => "Cache write", 13 => "Reasoning",
+            14 => if meter.included == 1 { "API equivalent" } else { "API estimate" }, _ => "Recorded cost",
+        }
+        label(x + 24, y, 116, 12, 5, title)
+        let left = x + 146
+        if i < 2 && s.masked == 1 { label(left, y, 218, 13, 5, "Hidden") }
+        else if i < 3 { Canvas.field(left, y, 218, 13, 4, id, if i == 0 { 0 } else { i.to_i64() + 1 }) }
+        else if i < 7 {
+            let stamp = match i {
+                3 => r.started, 4 => r.updated,
+                5 => if r.source == 1 && status != 1 { 0 } else { r.turn },
+                _ => if status == 1 { 0 } else { r.ended },
+            }
+            Canvas.field(left, y, 218, 212, 4, stamp, 9)
+        } else {
+            if i >= 14 {
+                let cost = usd(if i == 14 { meter.estimate } else { meter.actual })
+                label(left, y, 218, 212, 7, if i == 14 && meter.included == 1 { "$cost  ·  Included in plan" } else { cost })
+                continue
+            }
+            let v = match i { 7 => r.tokens, 8 => r.input, 9 => r.output, 10 => r.calls, 11 => meter.cache_read, 12 => meter.cache_write, _ => meter.reasoning }
+            Canvas.field(left, y, 218, 212, if i == 7 { 6 } else { 4 }, v, 12)
+        }
+    }
+    Canvas.box(x + 24, 541, 362, 1, 0, 3)
+    if r.parent >= 0 && r.parent < rows.len().to_i64() {
+        label(x + 24, 560, 176, 113, 6, "View parent session  →")
+        Canvas.hit(x + 24, 550, 176, 35, 10, r.parent)
+    }
+    let children: i64 = 0
+    for child in rows { if child.parent == id { children += 1 } }
+    label(x + 206, 560, 159, 412, 5, if children == 1 { "1 child session" } else { "$children child sessions" })
+    insight_hit(x + 206, 550, 188, 35, 51, status)
+    label(x + 24, 606, 362, 11, 5, "Click a field for details  ·  — means unavailable  ·  Esc to close")
+}
