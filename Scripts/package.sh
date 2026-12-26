@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-swift build -c release -Xswiftc -file-prefix-map -Xswiftc "$PWD=."
+swift build -c release -Xswiftc -gnone
 bin="$(swift build -c release --show-bin-path)/AgentDashboard"
 app="dist/Agent Dashboard.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
